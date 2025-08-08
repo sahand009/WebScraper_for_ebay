@@ -19,60 +19,141 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import threading
 import queue
 
+# Selenium imports
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.chrome.options import Options
+from selenium.common.exceptions import TimeoutException, NoSuchElementException
+from webdriver_manager.chrome import ChromeDriverManager
+from selenium.webdriver.chrome.service import Service
+
+
+
+# Optimized eBay Scraper and Machine Learning Price Predictor
+
 class Scraper:
-    def __init__(self):
-        self.agents = [
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/15.1 Safari/605.1.15",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:91.0) Gecko/20100101 Firefox/91.0",
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/110.0.0.0 Safari/537.36",
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 Version/14.0 Mobile/15A372 Safari/604.1",
-            "Mozilla/5.0 (iPad; CPU OS 13_1 like Mac OS X) AppleWebKit/605.1.15 Version/13.0 Mobile/15E148 Safari/604.1",
-            "Mozilla/5.0 (Linux; Android 10; SM-G970F) AppleWebKit/537.36 Chrome/89.0.4389.90 Mobile Safari/537.36",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/112.0.5615.49 Safari/537.36 Edg/112.0.1722.48",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 11_0_1) AppleWebKit/537.36 Chrome/90.0.4430.212 Safari/537.36",
-            "Mozilla/5.0 (Linux; Android 9; SM-A205U) AppleWebKit/537.36 Chrome/88.0.4324.93 Mobile Safari/537.36",
-            "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:87.0) Gecko/20100101 Firefox/87.0",
-            "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 Chrome/54.0.2840.99 Safari/537.36",
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_14_6) AppleWebKit/605.1.15 Version/13.1.2 Safari/605.1.15"
-        ]
-        self.session = requests.Session()
-        self.session.headers.update({
-            'User-Agent': random.choice(self.agents),
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.5',
-            'Accept-Encoding': 'gzip, deflate, br',
-            'Connection': 'keep-alive',
-            'Upgrade-Insecure-Requests': '1',
-            'TE': 'Trailers'
-        })
+    def __init__(self, use_selenium=True, headless=False):
+        self.use_selenium = use_selenium
+        self.headless = headless
+        self.driver = None
+        
+        if self.use_selenium:
+            self.setup_selenium()
+        else:
+            # Fallback to requests (original implementation)
+            self.agents = [
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/15.1 Safari/605.1.15",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:91.0) Gecko/20100101 Firefox/91.0"
+            ]
+            self.session = requests.Session()
+            self.session.headers.update({
+                'User-Agent': random.choice(self.agents),
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.5',
+                'Accept-Encoding': 'gzip, deflate, br',
+                'Connection': 'keep-alive',
+                'Upgrade-Insecure-Requests': '1',
+                'TE': 'Trailers'
+            })
+
+    def setup_selenium(self):
+        """Setup Selenium WebDriver"""
+        try:
+            chrome_options = Options()
+            
+            # Configure for visibility or headless mode
+            if self.headless:
+                chrome_options.add_argument("--headless")
+            else:
+                # Keep browser visible to see the process
+                chrome_options.add_argument("--start-maximized")
+            
+            # Add performance and stealth options
+            chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+            chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
+            chrome_options.add_experimental_option('useAutomationExtension', False)
+            chrome_options.add_argument("--disable-extensions")
+            chrome_options.add_argument("--no-sandbox")
+            chrome_options.add_argument("--disable-dev-shm-usage")
+            
+            # Setup service with automatic driver management
+            service = Service(ChromeDriverManager().install())
+            
+            # Create the driver
+            self.driver = webdriver.Chrome(service=service, options=chrome_options)
+            
+            # Execute script to remove automation flags
+            self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+            
+            print("✓ Selenium WebDriver initialized successfully!")
+            
+        except Exception as e:
+            print(f"✗ Error setting up Selenium: {e}")
+            print("Falling back to requests...")
+            self.use_selenium = False
+
+    def scrape_page_selenium(self, query, page):
+        """Scrape a single page using Selenium"""
+        try:
+            # Construct eBay search URL
+            url = f"https://www.ebay.com/sch/i.html?_nkw={query.replace(' ', '+')}&_pgn={page}"
+            
+            print(f"🌐 Navigating to: {url}")
+            self.driver.get(url)
+            
+            # Wait for search results to load
+            try:
+                WebDriverWait(self.driver, 10).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, ".s-item"))
+                )
+                print("✓ Search results loaded successfully!")
+            except TimeoutException:
+                print("⚠️ Timeout waiting for search results")
+                return []
+            
+            # Add a small delay to see the page
+            time.sleep(2)
+            
+            # Get page source and parse with BeautifulSoup
+            html = self.driver.page_source
+            return self.parse_page(html)
+            
+        except Exception as e:
+            print(f"✗ Error scraping page {page}: {str(e)}")
+            return []
 
     def scrape_page(self, query, page):
-        """Scrape a single page with retries and error handling"""
+        """Scrape a single page - uses Selenium if available, otherwise requests"""
+        if self.use_selenium and self.driver:
+            return self.scrape_page_selenium(query, page)
+        else:
+            return self.scrape_page_requests(query, page)
+
+    def scrape_page_requests(self, query, page):
+        """Scrape a single page with requests (fallback method)"""
         url = f"https://www.ebay.com/sch/i.html?_nkw={query.replace(' ', '+')}&_pgn={page}"
         
-        for attempt in range(3):  # Retry up to 3 times
+        for attempt in range(3):
             try:
-                # Random delay between requests to avoid rate limiting
                 time.sleep(random.uniform(1.0, 2.5))
-                
-                # Rotate user agent
                 self.session.headers.update({'User-Agent': random.choice(self.agents)})
                 
                 response = self.session.get(url, timeout=15)
                 response.raise_for_status()
                 
-                # Check if we got a captcha page
                 if "signin.ebay.com" in response.url or "captcha" in response.text.lower():
                     raise requests.exceptions.RequestException("Captcha detected")
                 
                 return self.parse_page(response.text)
                 
             except requests.exceptions.RequestException as e:
-                if attempt == 2:  # Last attempt
+                if attempt == 2:
                     print(f"Error scraping page {page}: {str(e)}")
                     return []
-                time.sleep(2 * (attempt + 1))  # Exponential backoff
+                time.sleep(2 * (attempt + 1))
                 continue
                 
         return []
@@ -117,20 +198,35 @@ class Scraper:
         return results
 
     def scrape(self, query, pages=1):
-        """Scrape multiple pages concurrently"""
-        with ThreadPoolExecutor(max_workers=min(4, pages)) as executor:
-            futures = [executor.submit(self.scrape_page, query, page) for page in range(1, pages + 1)]
+        """Scrape multiple pages"""
+        if self.use_selenium and self.driver:
+            # For Selenium, scrape pages sequentially to show the process
             results = []
-            
-            for future in as_completed(futures):
-                try:
-                    page_results = future.result()
-                    results.extend(page_results)
-                except Exception as e:
-                    print(f"Error in scraping thread: {e}")
-                    continue
+            for page in range(1, pages + 1):
+                print(f"📄 Scraping page {page} of {pages}...")
+                page_results = self.scrape_page(query, page)
+                results.extend(page_results)
+                
+                # Small delay between pages
+                if page < pages:
+                    time.sleep(1)
                     
-        return results
+            return results
+        else:
+            # For requests, use concurrent scraping
+            with ThreadPoolExecutor(max_workers=min(4, pages)) as executor:
+                futures = [executor.submit(self.scrape_page, query, page) for page in range(1, pages + 1)]
+                results = []
+                
+                for future in as_completed(futures):
+                    try:
+                        page_results = future.result()
+                        results.extend(page_results)
+                    except Exception as e:
+                        print(f"Error in scraping thread: {e}")
+                        continue
+                        
+            return results
 
     def extract_price(self, price_text):
         """Extract numeric price from price text"""
@@ -144,6 +240,19 @@ class Scraper:
             except ValueError:
                 return 0.0
         return 0.0
+
+    def close(self):
+        """Close the Selenium driver"""
+        if self.driver:
+            try:
+                self.driver.quit()
+                print("✓ Browser closed successfully!")
+            except Exception as e:
+                print(f"Error closing browser: {e}")
+            self.driver = None
+    
+
+                                                              # Machine Learning Price Predictor
 
 class MLPricePredictor:
     """Optimized ML price predictor with caching"""
@@ -323,10 +432,10 @@ class Table:
 class App:
     """Main application with optimized performance"""
     def __init__(self, root):
-        self.scraper = Scraper()
+        self.scraper = None  # Will be initialized when needed
         self.predictor = MLPricePredictor()
         self.root = root
-        self.root.title("eBay Scraper with ML Price Prediction")
+        self.root.title("eBay Scraper with ML Price Prediction - Selenium Mode")
         self.root.geometry("1200x700")
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         
@@ -336,12 +445,18 @@ class App:
         self.running = True
         self.last_search_time = 0
         
+        # Selenium settings
+        self.use_selenium = True
+        self.headless_mode = False
+        
         self.create_widgets()
         self.check_queue()
 
     def on_close(self):
         """Handle window close gracefully"""
         self.running = False
+        if self.scraper:
+            self.scraper.close()
         self.root.destroy()
 
     def check_queue(self):
@@ -385,6 +500,24 @@ class App:
         self.pages_var = tk.StringVar(value="3")
         pages_spinner = ttk.Spinbox(top, from_=1, to=10, width=5, textvariable=self.pages_var)
         pages_spinner.pack(side=tk.LEFT)
+        
+        # Browser mode controls
+        browser_frame = ttk.Frame(self.search_frame, padding=5)
+        browser_frame.pack(fill=tk.X)
+        
+        ttk.Label(browser_frame, text="Browser Mode:").pack(side=tk.LEFT)
+        
+        self.selenium_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(browser_frame, text="Use Selenium (Visible Browser)", 
+                       variable=self.selenium_var, command=self.on_mode_change).pack(side=tk.LEFT, padx=5)
+        
+        self.headless_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(browser_frame, text="Headless Mode", 
+                       variable=self.headless_var).pack(side=tk.LEFT, padx=5)
+        
+        # Status indicator
+        self.browser_status = ttk.Label(browser_frame, text="🌐 Selenium Ready", foreground="green")
+        self.browser_status.pack(side=tk.LEFT, padx=10)
         
         # Sorting controls
         sort_frame = ttk.Frame(self.search_frame, padding=5)
@@ -478,6 +611,22 @@ class App:
         self.canvas = FigureCanvasTkAgg(self.fig, chart_frame)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
+    def on_mode_change(self):
+        """Handle browser mode change"""
+        self.use_selenium = self.selenium_var.get()
+        self.headless_mode = self.headless_var.get()
+        
+        # Close existing scraper if any
+        if self.scraper:
+            self.scraper.close()
+            self.scraper = None
+        
+        # Update status
+        if self.use_selenium:
+            self.browser_status.config(text="🌐 Selenium Ready", foreground="green")
+        else:
+            self.browser_status.config(text="📡 Requests Mode", foreground="blue")
+
     def search(self):
         """Handle search with rate limiting"""
         current_time = time.time()
@@ -492,15 +641,29 @@ class App:
             return
         
         pages = min(int(self.pages_var.get()), 5)  # Limit to 5 pages max
+        self.update_queue.put(lambda: self.status.config(text=f"Initializing scraper..."))
+        
+        # Initialize scraper with current settings
+        if not self.scraper:
+            self.scraper = Scraper(
+                use_selenium=self.selenium_var.get(),
+                headless=self.headless_var.get()
+            )
+        
         self.update_queue.put(lambda: self.status.config(text=f"Searching {pages} pages..."))
         
-        # Use thread pool for concurrent scraping
+        # Use thread for search
         threading.Thread(target=self.do_search, args=(query, pages), daemon=True).start()
     
     def do_search(self, query, pages):
         """Perform search in background"""
         try:
+            # Update status for Selenium mode
+            if self.scraper.use_selenium:
+                self.update_queue.put(lambda: self.status.config(text="🌐 Opening browser and navigating to eBay..."))
+            
             data = self.scraper.scrape(query, pages=pages)
+            
             if not data:
                 self.update_queue.put(lambda: self.status.config(text="No results found"))
                 return
